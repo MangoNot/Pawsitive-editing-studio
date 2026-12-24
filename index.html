@@ -1,3 +1,4 @@
+```html
 <!DOCTYPE html>
 <html lang="en" class="dark">
 <head>
@@ -4699,6 +4700,22 @@
 
         let sampleCursor = startIdx;
         let flushed = false;
+        const flushDecoderSafe = async () => {
+          if (flushed || vDec.state !== 'configured') return;
+          flushed = true;
+          let tid = null;
+          try {
+            await Promise.race([
+              vDec.flush(),
+              new Promise((_, rej) => { tid = setTimeout(() => rej(new Error('__FLUSH_TIMEOUT__')), 3500); })
+            ]);
+          } catch (e) {
+            if (e?.message !== '__FLUSH_TIMEOUT__' && !decodeError) decodeError = e;
+          } finally {
+            if (tid) clearTimeout(tid);
+            wakeWaiter();
+          }
+        };
         const feedMore = async () => {
           if (feeding) return;
           feeding = true;
@@ -4706,11 +4723,7 @@
           while (!feedDone && !decodeError && !isCancelled() && vDec.decodeQueueSize < 24 && queue.length < 16) {
             if (sampleCursor >= samples.length) {
               feedDone = true;
-              if (!flushed && vDec.state === 'configured') {
-                flushed = true;
-                try { await vDec.flush(); } catch (e) { decodeError = e; }
-                wakeWaiter();
-              }
+              await flushDecoderSafe();
               return;
             }
             const curIdx = sampleCursor++;
@@ -4719,11 +4732,7 @@
             const tsUs = sampleTsUs(s);
             if (tsUs > endUs && sampleCursor > startIdx + 8) {
               feedDone = true;
-              if (!flushed && vDec.state === 'configured') {
-                flushed = true;
-                try { await vDec.flush(); } catch (e) { decodeError = e; }
-                wakeWaiter();
-              }
+              await flushDecoderSafe();
               return;
             }
             const durUs = Math.round((s.duration / (s.timescale || timescale)) * 1e6);
@@ -4743,10 +4752,21 @@
 
         let currentFrame = null;
         const waitForNextFrame = async () => {
+          const waitStart = performance.now();
+          let lastOutSeen = decodedOutCount;
+          let lastProgressAt = waitStart;
           while (queue.length === 0 && !decodeError && !isCancelled()) {
             await feedMore();
             if (queue.length > 0 || (feedDone && flushed && queue.length === 0)) break;
-            await new Promise(r => { const tid = setTimeout(wakeWaiter, 200); frameWaiter = () => { clearTimeout(tid); r(); }; });
+            const now = performance.now();
+            if (decodedOutCount !== lastOutSeen) {
+              lastOutSeen = decodedOutCount;
+              lastProgressAt = now;
+            } else if (now - lastProgressAt > 6000) {
+              decodeError = new Error('Hardware decoder stalled for >6s with no output frame. Try closing other apps or lowering resolution.');
+              break;
+            }
+            await new Promise(r => { const tid = setTimeout(wakeWaiter, 150); frameWaiter = () => { clearTimeout(tid); r(); }; });
           }
           return queue.length > 0 ? queue.shift() : null;
         };
@@ -4903,8 +4923,17 @@
           }
 
           const e0 = performance.now();
+          let lastQueueSize = vEnc.encodeQueueSize;
+          let lastQueueDropAt = performance.now();
           while (vEnc.encodeQueueSize > encodeQueueCap && !state.cancelExport && !encoderErr) {
             await waitForEncoderQueue(vEnc, encodeQueueCap);
+            const qNow = vEnc.encodeQueueSize;
+            const tNow = performance.now();
+            if (qNow < lastQueueSize) { lastQueueSize = qNow; lastQueueDropAt = tNow; }
+            else if (tNow - lastQueueDropAt > 6000) {
+              encoderErr = new Error('Hardware video encoder stalled for >6s. Try retrying or lowering bitrate/resolution.');
+              break;
+            }
           }
           if (state.cancelExport || encoderErr) { tEncodeMs += performance.now() - e0; return; }
 
@@ -4919,7 +4948,7 @@
           globalFrame++;
 
           const now = performance.now();
-          if (now - lastUiTs >= 150 || f === clipFrames - 1) {
+          if (now - lastUiTs >= 80 || f === clipFrames - 1) {
             lastUiTs = now;
             const frac = Math.min(0.9, (globalFrame / totalFramesAll) * 0.9);
             $('progFill').style.transform = `scaleX(${frac.toFixed(4)})`;
@@ -4966,7 +4995,8 @@
               }
               tDecodeMs += performance.now() - p0;
               const upcoming = state.clips[i + 1];
-              if (upcoming && upcoming.kind === 'video' && !state.cancelExport && !encoderErr) {
+              const allowPrefetch = window.innerWidth > 768;
+              if (allowPrefetch && upcoming && upcoming.kind === 'video' && !state.cancelExport && !encoderErr) {
                 nextPreparedClipId = upcoming.id;
                 nextPreparedPromise = prepareFastMp4Clip(upcoming).catch(() => null);
               }
@@ -6749,3 +6779,4 @@
   </script>
 </body>
 </html>
+```
