@@ -4627,6 +4627,50 @@
         return out;
       }
 
+      // Absolute kill-switch for export: closes live HW codecs, wakes all waiters, unlocks UI immediately
+      const exportKillSwitch = {
+        sessionId: 0,
+        activeDecoder: null,
+        activeVideoEncoder: null,
+        activeAudioEncoder: null,
+        wakeFns: new Set(),
+        savedTime: 0,
+        registerWake(fn) { exportKillSwitch.wakeFns.add(fn); return () => exportKillSwitch.wakeFns.delete(fn); },
+        wakeAll() {
+          for (const fn of Array.from(exportKillSwitch.wakeFns)) { try { fn(); } catch {} }
+          exportKillSwitch.wakeFns.clear();
+        },
+        killCodecs() {
+          const d = exportKillSwitch.activeDecoder;
+          exportKillSwitch.activeDecoder = null;
+          if (d) { try { if (d.state !== 'closed') d.close(); } catch {} }
+          const ve = exportKillSwitch.activeVideoEncoder;
+          exportKillSwitch.activeVideoEncoder = null;
+          if (ve) { try { if (ve.state !== 'closed') ve.close(); } catch {} }
+          const ae = exportKillSwitch.activeAudioEncoder;
+          exportKillSwitch.activeAudioEncoder = null;
+          if (ae) { try { if (ae.state !== 'closed') ae.close(); } catch {} }
+        }
+      };
+
+      function forceCancelExport(reason = 'Export cancelled.') {
+        if (!state.isExporting && state.cancelExport) return;
+        state.cancelExport = true;
+        state.exportCancelReason = reason;
+        exportKillSwitch.sessionId++;
+        exportKillSwitch.killCodecs();
+        exportKillSwitch.wakeAll();
+        state.isExporting = false;
+        state.currentTime = exportKillSwitch.savedTime;
+        try { pauseAllPoolVideos(); } catch {}
+        try { syncMixer(); } catch {}
+        const pm = $('progressModal');
+        if (pm) pm.classList.remove('open');
+        const cb = $('cancelExportBtn');
+        if (cb) { cb.disabled = false; cb.textContent = 'Cancel'; }
+        toast(reason, 'warning');
+      }
+
       async function decodeMp4ClipSequentially(prepared, { clipFrames, fps, d, sp, tStart, tEnd, onFrame, isCancelled, checkPrefix = true, annexBInfo = null }) {
         const { config, samples, timescale } = prepared;
         // Normalize CTS so clips with non-zero/negative starting CTS (e.g. phone/TikTok/CapCut edit lists)
@@ -4696,6 +4740,8 @@
           error: (e) => { decodeError = e; wakeWaiter(); }
         });
         vDec.configure(config);
+        exportKillSwitch.activeDecoder = vDec;
+        const unregisterDecWake = exportKillSwitch.registerWake(wakeWaiter);
 
         let sampleCursor = startIdx;
         let flushed = false;
@@ -4706,7 +4752,11 @@
           try {
             await Promise.race([
               vDec.flush(),
-              new Promise((_, rej) => { tid = setTimeout(() => rej(new Error('__FLUSH_TIMEOUT__')), 3500); })
+              new Promise((_, rej) => {
+                tid = setTimeout(() => rej(new Error('__FLUSH_TIMEOUT__')), 3500);
+                if (isCancelled()) rej(new Error('__FLUSH_TIMEOUT__'));
+              }),
+              new Promise((_, rej) => { exportKillSwitch.registerWake(() => rej(new Error('__FLUSH_TIMEOUT__'))); })
             ]);
           } catch (e) {
             if (e?.message !== '__FLUSH_TIMEOUT__' && !decodeError) decodeError = e;
@@ -4801,6 +4851,8 @@
           }
         } finally {
           decoderClosed = true;
+          unregisterDecWake();
+          if (exportKillSwitch.activeDecoder === vDec) exportKillSwitch.activeDecoder = null;
           if (currentFrame) { try { currentFrame.close(); } catch {} currentFrame = null; }
           while (queue.length) { const vf = queue.pop(); try { vf.close(); } catch {} }
           try { if (vDec.state !== 'closed') vDec.close(); } catch {}
@@ -4873,20 +4925,27 @@
           aEnc.configure(audioConfig);
         }
 
+        exportKillSwitch.activeVideoEncoder = vEnc;
+        exportKillSwitch.activeAudioEncoder = aEnc || null;
+        const mySessionId = exportKillSwitch.sessionId;
+        const isStaleExport = () => state.cancelExport || exportKillSwitch.sessionId !== mySessionId;
         const totalFramesAll = Math.max(1, state.clips.reduce((acc, c) => acc + Math.max(1, Math.round(clipDur(c) * fps)), 0));
         const frameDurUs = 1e6 / fps;
         const encodeQueueCap = window.innerWidth <= 768 ? 8 : 14;
         const waitForEncoderQueue = (enc, cap) => new Promise((resolve) => {
-          if (!enc || enc.encodeQueueSize <= cap || state.cancelExport || encoderErr) return resolve();
+          if (!enc || enc.state === 'closed' || enc.encodeQueueSize <= cap || isStaleExport() || encoderErr) return resolve();
           let done = false;
+          let unreg = null;
           const finish = () => {
             if (done) return;
             done = true;
             clearTimeout(tid);
+            if (unreg) unreg();
             try { enc.removeEventListener('dequeue', onDeq); } catch {}
             resolve();
           };
-          const onDeq = () => { if (enc.encodeQueueSize <= cap || state.cancelExport || encoderErr) finish(); };
+          unreg = exportKillSwitch.registerWake(finish);
+          const onDeq = () => { if (enc.state === 'closed' || enc.encodeQueueSize <= cap || isStaleExport() || encoderErr) finish(); };
           const tid = setTimeout(finish, 120);
           try { enc.addEventListener('dequeue', onDeq); } catch {}
         });
@@ -5050,9 +5109,9 @@
             elapsed += d;
           }
 
-          if (!state.cancelExport && !encoderErr) {
-            cancelBtn.disabled = true;
-            cancelBtn.textContent = 'Finalizing…';
+          if (!isStaleExport() && !encoderErr) {
+            cancelBtn.disabled = false;
+            cancelBtn.textContent = 'Abort';
             $('progFill').style.transform = 'scaleX(0.92)';
             $('progPct').textContent = '92%';
 
@@ -5115,6 +5174,8 @@
         } catch (err) {
           encoderErr = err;
         } finally {
+          if (exportKillSwitch.activeVideoEncoder === vEnc) exportKillSwitch.activeVideoEncoder = null;
+          if (exportKillSwitch.activeAudioEncoder === aEnc) exportKillSwitch.activeAudioEncoder = null;
           try { if (vEnc.state !== 'closed') vEnc.close(); } catch {}
           try { if (aEnc && aEnc.state !== 'closed') aEnc.close(); } catch {}
           if (wakeLock) { try { await wakeLock.release(); } catch {} wakeLock = null; }
@@ -5139,12 +5200,11 @@
           cancelBtn.textContent = 'Cancel';
         }
 
+        if (isStaleExport()) {
+          return { cancelled: true };
+        }
         if (encoderErr) {
           return { error: encoderErr };
-        }
-        if (state.cancelExport) {
-          toast(state.exportCancelReason || 'Export cancelled.', 'warning');
-          return { cancelled: true };
         }
 
         const blob = new Blob([target.buffer], { type: 'video/mp4' });
@@ -5212,6 +5272,8 @@
         state.isExporting = true;
         state.cancelExport = false;
         state.exportCancelReason = '';
+        exportKillSwitch.sessionId++;
+        exportKillSwitch.savedTime = savedTime;
         const unlockEarly = () => {
           state.isExporting = false;
           state.currentTime = savedTime;
@@ -6431,7 +6493,7 @@
         $('closeOutputFooterBtn').onclick = closeOutputModal;
         $('exportTopBtn').onclick = () => runExport(false);
         $('exportSideBtn').onclick = () => runExport(false);
-        $('cancelExportBtn').onclick = () => { state.cancelExport = true; };
+        $('cancelExportBtn').onclick = () => forceCancelExport('Export cancelled.');
         $('addBuiltinMusicQuickBtn').onclick = () => {
           stopMusicPlay();
           stopAllAudioPreviews();
@@ -6732,8 +6794,7 @@
           if (document.hidden) {
             saveSettings(true);
             if (state.isExporting && !state.cancelExport && window.innerWidth <= 768) {
-              state.cancelExport = true;
-              state.exportCancelReason = 'Export cancelled because the tab or screen was hidden. Keep the tab open during export.';
+              forceCancelExport('Export cancelled because the tab or screen was hidden. Keep the tab open during export.');
             }
           }
         });
