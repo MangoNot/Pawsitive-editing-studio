@@ -1416,6 +1416,16 @@
                 <input id="titleLine2" class="input input-sm" type="text" value="Cat Moments" placeholder="Line 2" aria-label="Title line 2" />
                 <input id="highlightWord" class="input input-sm" type="text" value="Cat" placeholder="Accent word" aria-label="Highlight accent word" />
               </div>
+              <div class="switch-row" style="margin-top:4px;">
+                <div style="display:flex;align-items:center;gap:8px;">
+                  <label class="field-label" for="highlightColor" style="margin:0;">Highlight Color</label>
+                  <span class="field-val" id="highlightColorVal">Match #1</span>
+                </div>
+                <div style="display:flex;align-items:center;gap:6px;">
+                  <input id="highlightColor" type="color" value="#FFD700" aria-label="Highlight word color" style="width:32px;height:26px;padding:0;border:1px solid var(--border);border-radius:6px;background:transparent;cursor:pointer;" />
+                  <button class="btn btn-secondary btn-sm" id="highlightColorResetBtn" type="button" style="padding:3px 8px;font-size:11px;">Auto</button>
+                </div>
+              </div>
             </div>
 
             <div class="card">
@@ -1526,6 +1536,10 @@
               <div class="switch-row">
                 <div><div class="switch-label">Audio Normalization</div><div class="switch-sub">DynamicsCompressorNode limiter</div></div>
                 <label class="switch"><input type="checkbox" id="normalizeToggle" checked /><span class="switch-slider"></span></label>
+              </div>
+              <div class="switch-row">
+                <div><div class="switch-label">YouTube Loudness (-14 LUFS)</div><div class="switch-sub">BS.1770 target · -1.0 dB ceiling limiter</div></div>
+                <label class="switch"><input type="checkbox" id="youtubeLoudnessToggle" checked /><span class="switch-slider"></span></label>
               </div>
               <div class="vu-meter-wrap" style="margin-top:4px;">
                 <div class="vu-meta"><span>Master Audio Level</span><span id="musicVuDb">-∞ dB</span></div>
@@ -1807,12 +1821,12 @@
 
       const defaultSettings = {
         aspectRatio: '9:16', previewQuality: 'auto', preset: 'classic',
-        showTitle: true, titleLine1: 'Ranking The Funniest', titleLine2: 'Cat Moments', highlightWord: 'Cat',
+        showTitle: true, titleLine1: 'Ranking The Funniest', titleLine2: 'Cat Moments', highlightWord: 'Cat', highlightColor: '',
         numberColorMode: 'vibrant', numberPaletteName: 'vibrant', singleNumberColor: '#FFD700', customPalette: {},
         numberOutlineColor: '#000000', numberOutlineWidth: 9, labelColor: '#FFFFFF', matchLabelToNumber: false,
         orderMode: 'countdown', revealMode: 'stack_keep', captionAnim: 'pop', overlayFont: 'Fredoka', videoFit: 'cover',
         listSize: 56, lineSpacing: 1.48, listX: 6, listY: 25, activePill: false, safeZoneGuides: false, softExportShadows: false, ytTitle: '',
-        musicVolume: 70, clipVolume: 100, sfxVolume: 80, masterMuted: false, popSfx: true, normalize: true,
+        musicVolume: 70, clipVolume: 100, sfxVolume: 80, masterMuted: false, popSfx: true, normalize: true, youtubeLoudness: true,
         musicFadeIn: 0.4, musicFadeOut: 1.0,
         latencyMode: 'realtime', resolution: 'hd', fps: 30, bitrate: 8000000, saveAsPrompt: false,
         geminiApiKey: '',
@@ -1868,10 +1882,10 @@
       const previewCanvas = $('previewCanvas');
       const ctx = previewCanvas.getContext('2d', { alpha: false });
 
-      // Tiny offscreen canvas for GPU-free soft letterbox blur backdrop
+      // Soft offscreen canvas for smooth, non-pixelated letterbox blur backdrop
       const blurCanvas = document.createElement('canvas');
-      blurCanvas.width = 48;
-      blurCanvas.height = 85;
+      blurCanvas.width = 162;
+      blurCanvas.height = 288;
       const blurCtx = blurCanvas.getContext('2d', { alpha: false });
 
       // Dedicated offscreen export canvas so live preview is NEVER resized or wiped
@@ -3497,7 +3511,7 @@
             overlayCtx.font = `${titleWeight} ${ts}px "${font}", sans-serif`;
           }
           const y1 = h * (w > h ? 0.11 : 0.09);
-          const accentHighlight = getRankColor(1, null);
+          const accentHighlight = state.settings.highlightColor || getRankColor(1, null);
           if (state.settings.titleLine1) drawWholeWordHighlightLine(overlayCtx, state.settings.titleLine1, w, y1, sw * 1.1, outlineCol, accentHighlight, softShadow);
           if (state.settings.titleLine2) drawWholeWordHighlightLine(overlayCtx, state.settings.titleLine2, w, y1 + ts * 1.14, sw * 1.1, outlineCol, accentHighlight, softShadow);
         }
@@ -3574,21 +3588,27 @@
           const c = state.clips[i];
           clipsKey += `${i}:${getRank(i)}:${c.customNumberColor || ''}:${c.caption || ''}|`;
         }
-        return `${w}x${h}|${activeIdx}|${skipActiveCaption ? 1 : 0}|${s.showTitle ? 1 : 0}|${s.titleLine1}|${s.titleLine2}|${s.highlightWord}|${s.numberColorMode}|${s.numberPaletteName}|${s.singleNumberColor}|${s.numberOutlineColor}|${s.numberOutlineWidth}|${s.labelColor}|${s.matchLabelToNumber ? 1 : 0}|${s.orderMode}|${s.revealMode}|${s.overlayFont}|${s.listSize}|${s.lineSpacing}|${s.listX}|${s.listY}|${s.activePill ? 1 : 0}|${state.isExporting && s.softExportShadows ? 1 : 0}|${clipsKey}`;
+        return `${w}x${h}|${activeIdx}|${skipActiveCaption ? 1 : 0}|${s.showTitle ? 1 : 0}|${s.titleLine1}|${s.titleLine2}|${s.highlightWord}|${s.highlightColor || ''}|${s.numberColorMode}|${s.numberPaletteName}|${s.singleNumberColor}|${s.numberOutlineColor}|${s.numberOutlineWidth}|${s.labelColor}|${s.matchLabelToNumber ? 1 : 0}|${s.orderMode}|${s.revealMode}|${s.overlayFont}|${s.listSize}|${s.lineSpacing}|${s.listX}|${s.listY}|${s.activePill ? 1 : 0}|${state.isExporting && s.softExportShadows ? 1 : 0}|${clipsKey}`;
       }
 
       function drawBlurredBackdrop(targetCtx, source, sw, sh, w, h, rotationDeg = 0) {
-        const targetBW = w === h ? 64 : (w > h ? 85 : 48);
-        const targetBH = w === h ? 64 : (w > h ? 48 : 85);
+        // Use ~162x288 (9:16) with real Gaussian blur + slight overscan to eliminate blocky upscaling & dark edges
+        const targetBW = w === h ? 216 : (w > h ? 288 : 162);
+        const targetBH = w === h ? 216 : (w > h ? 162 : 288);
         if (blurCanvas.width !== targetBW || blurCanvas.height !== targetBH) {
           blurCanvas.width = targetBW;
           blurCanvas.height = targetBH;
         }
         const swap = rotationDeg === 90 || rotationDeg === 270;
         const effW = swap ? sh : sw, effH = swap ? sw : sh;
-        const bg = Math.max(targetBW / effW, targetBH / effH);
+        const hasFilter = 'filter' in blurCtx;
+        const overscan = hasFilter ? 1.2 : 1.04;
+        const bg = Math.max(targetBW / effW, targetBH / effH) * overscan;
         blurCtx.save();
+        blurCtx.imageSmoothingEnabled = true;
+        blurCtx.imageSmoothingQuality = 'high';
         blurCtx.clearRect(0, 0, targetBW, targetBH);
+        if (hasFilter) blurCtx.filter = 'blur(12px)';
         if (rotationDeg) {
           blurCtx.translate(targetBW / 2, targetBH / 2);
           blurCtx.rotate((rotationDeg * Math.PI) / 180);
@@ -3597,11 +3617,13 @@
           blurCtx.drawImage(source, (targetBW - sw * bg) / 2, (targetBH - sh * bg) / 2, sw * bg, sh * bg);
         }
         blurCtx.restore();
+        targetCtx.save();
         targetCtx.imageSmoothingEnabled = true;
-        targetCtx.imageSmoothingQuality = 'low';
+        targetCtx.imageSmoothingQuality = 'high';
         targetCtx.drawImage(blurCanvas, 0, 0, w, h);
         targetCtx.fillStyle = 'rgba(0,0,0,0.44)';
         targetCtx.fillRect(0, 0, w, h);
+        targetCtx.restore();
       }
 
       function drawMediaLayer(targetCtx, source, sw, sh, clip, w, h, hasFilter, clipFilter, panPxX, panPxY, rotationDeg = 0) {
@@ -4144,17 +4166,188 @@
         }
 
         const rendered = await offline.startRendering();
-        // Compute exact peak dB directly from rendered stereo PCM samples
-        let maxAbs = 0;
-        for (let ch = 0; ch < rendered.numberOfChannels; ch++) {
-          const data = rendered.getChannelData(ch);
-          for (let i = 0; i < data.length; i += 4) {
-            const v = Math.abs(data[i]);
-            if (v > maxAbs) maxAbs = v;
+        let lufs = -100;
+        let peakDb = -100;
+        if (state.settings.youtubeLoudness !== false) {
+          const res = applyYouTubeLoudnessLimiter(rendered, -14.0, -1.0);
+          lufs = res.lufs;
+          peakDb = res.peakDb;
+        } else {
+          lufs = measureIntegratedLufs(rendered);
+          let maxAbs = 0;
+          for (let ch = 0; ch < rendered.numberOfChannels; ch++) {
+            const data = rendered.getChannelData(ch);
+            for (let i = 0; i < data.length; i++) {
+              const v = Math.abs(data[i]);
+              if (v > maxAbs) maxAbs = v;
+            }
+          }
+          peakDb = maxAbs > 1e-6 ? 20 * Math.log10(maxAbs) : -100;
+        }
+        return { buffer: rendered, peakDb, lufs, failedAudioClips };
+      }
+
+      // ITU-R BS.1770-4 K-weighting biquad coefficients for arbitrary sampleRate
+      function getKWeightingCoeffs(sr) {
+        // Stage 1: High-shelf pre-filter (+4 dB shelf ~1681.97 Hz)
+        const f0 = 1681.974450955533, G = 3.999843853973347, Q = 0.7071752369554196;
+        const K = Math.tan(Math.PI * f0 / sr);
+        const Vh = Math.pow(10, G / 20), Vb = Math.pow(Vh, 0.4996667741545416);
+        const a0 = 1 + K / Q + K * K;
+        const s1 = {
+          b0: (Vh + Vb * K / Q + K * K) / a0,
+          b1: (2 * (K * K - Vh)) / a0,
+          b2: (Vh - Vb * K / Q + K * K) / a0,
+          a1: (2 * (K * K - 1)) / a0,
+          a2: (1 - K / Q + K * K) / a0
+        };
+        // Stage 2: High-pass RLB weighting (~38.135 Hz)
+        const f1 = 38.13547087602444, Q1 = 0.5003270373238773;
+        const K1 = Math.tan(Math.PI * f1 / sr);
+        const a01 = 1 + K1 / Q1 + K1 * K1;
+        const s2 = {
+          b0: 1,
+          b1: -2,
+          b2: 1,
+          a1: (2 * (K1 * K1 - 1)) / a01,
+          a2: (1 - K1 / Q1 + K1 * K1) / a01
+        };
+        return { s1, s2 };
+      }
+
+      function measureIntegratedLufs(audioBuffer) {
+        const sr = audioBuffer.sampleRate || 48000;
+        const chCount = Math.min(2, audioBuffer.numberOfChannels);
+        const len = audioBuffer.length;
+        if (!len || !chCount) return -100;
+        const { s1, s2 } = getKWeightingCoeffs(sr);
+        const blockSize = Math.max(1, Math.round(0.4 * sr));
+        const stepSize = Math.max(1, Math.round(0.1 * sr));
+        const channels = [];
+        for (let ch = 0; ch < chCount; ch++) channels.push(audioBuffer.getChannelData(ch));
+
+        // Stream K-weighted squared energy per channel without duplicating full PCM buffers
+        const biquadState = [];
+        for (let ch = 0; ch < chCount; ch++) biquadState.push({ x1: 0, x2: 0, y1: 0, y2: 0, x1b: 0, x2b: 0, y1b: 0, y2b: 0 });
+        const numSteps = Math.max(1, Math.ceil(len / stepSize));
+        const stepSums = new Float64Array(numSteps);
+        const stepCounts = new Uint32Array(numSteps);
+
+        for (let i = 0; i < len; i++) {
+          const stIdx = Math.min(numSteps - 1, Math.floor(i / stepSize));
+          let sqSum = 0;
+          for (let ch = 0; ch < chCount; ch++) {
+            const x = channels[ch][i];
+            const st = biquadState[ch];
+            const y = s1.b0 * x + s1.b1 * st.x1 + s1.b2 * st.x2 - s1.a1 * st.y1 - s1.a2 * st.y2;
+            st.x2 = st.x1; st.x1 = x; st.y2 = st.y1; st.y1 = y;
+            const z = s2.b0 * y + s2.b1 * st.x1b + s2.b2 * st.x2b - s2.a1 * st.y1b - s2.a2 * st.y2b;
+            st.x2b = st.x1b; st.x1b = y; st.y2b = st.y1b; st.y1b = z;
+            sqSum += z * z;
+          }
+          stepSums[stIdx] += sqSum;
+          stepCounts[stIdx]++;
+        }
+
+        const stepsPerBlock = Math.max(1, Math.round(blockSize / stepSize));
+        const blockEnergies = [];
+        if (numSteps < stepsPerBlock) {
+          let tot = 0, cnt = 0;
+          for (let k = 0; k < numSteps; k++) { tot += stepSums[k]; cnt += stepCounts[k]; }
+          if (cnt > 0) blockEnergies.push(tot / cnt);
+        } else {
+          for (let start = 0; start <= numSteps - stepsPerBlock; start++) {
+            let tot = 0, cnt = 0;
+            for (let k = 0; k < stepsPerBlock; k++) { tot += stepSums[start + k]; cnt += stepCounts[start + k]; }
+            if (cnt > 0) blockEnergies.push(tot / cnt);
           }
         }
+        if (!blockEnergies.length) return -100;
+
+        // Absolute gate (-70 LUFS)
+        const absThresh = Math.pow(10, (-70 + 0.691) / 10);
+        const absGated = blockEnergies.filter(e => e >= absThresh);
+        if (!absGated.length) return -100;
+        let absMean = 0;
+        for (let i = 0; i < absGated.length; i++) absMean += absGated[i];
+        absMean /= absGated.length;
+
+        // Relative gate (-10 LU below ungated mean)
+        const relThresh = absMean * Math.pow(10, -10 / 10);
+        const relGated = absGated.filter(e => e >= relThresh);
+        let finalMean = 0;
+        if (relGated.length) {
+          for (let i = 0; i < relGated.length; i++) finalMean += relGated[i];
+          finalMean /= relGated.length;
+        } else {
+          finalMean = absMean;
+        }
+        return finalMean > 1e-12 ? (-0.691 + 10 * Math.log10(finalMean)) : -100;
+      }
+
+      // Apply gain toward targetLufs (-14.0 LUFS) + smooth peak limiter capped at ceilingDb (-1.0 dBFS)
+      function applyYouTubeLoudnessLimiter(audioBuffer, targetLufs = -14.0, ceilingDb = -1.0) {
+        const sr = audioBuffer.sampleRate || 48000;
+        const chCount = audioBuffer.numberOfChannels;
+        const len = audioBuffer.length;
+        const ceiling = Math.pow(10, ceilingDb / 20);
+        const channels = [];
+        for (let ch = 0; ch < chCount; ch++) channels.push(audioBuffer.getChannelData(ch));
+
+        const rawLufs = measureIntegratedLufs(audioBuffer);
+        if (rawLufs <= -60 || !len) {
+          let maxAbs = 0;
+          for (let ch = 0; ch < chCount; ch++) {
+            const d = channels[ch];
+            for (let i = 0; i < len; i++) { const v = Math.abs(d[i]); if (v > maxAbs) maxAbs = v; }
+          }
+          return { lufs: rawLufs, peakDb: maxAbs > 1e-6 ? 20 * Math.log10(maxAbs) : -100 };
+        }
+
+        const gainPass = (gainDb) => {
+          const lin = Math.pow(10, gainDb / 20);
+          const atkCoeff = Math.exp(-1 / Math.max(1, sr * 0.001)); // 1 ms attack
+          const relCoeff = Math.exp(-1 / Math.max(1, sr * 0.060)); // 60 ms release
+          let env = 1.0;
+          let maxAbs = 0;
+          for (let i = 0; i < len; i++) {
+            let samplePeak = 0;
+            for (let ch = 0; ch < chCount; ch++) {
+              const v = Math.abs(channels[ch][i] * lin);
+              if (v > samplePeak) samplePeak = v;
+            }
+            const needed = samplePeak > ceiling ? (ceiling / samplePeak) : 1.0;
+            env = needed < env
+              ? (atkCoeff * env + (1 - atkCoeff) * needed)
+              : (relCoeff * env + (1 - relCoeff) * needed);
+            const g = Math.min(needed, env) * lin;
+            for (let ch = 0; ch < chCount; ch++) {
+              let out = channels[ch][i] * g;
+              if (out > ceiling) out = ceiling;
+              else if (out < -ceiling) out = -ceiling;
+              channels[ch][i] = out;
+              const a = Math.abs(out);
+              if (a > maxAbs) maxAbs = a;
+            }
+          }
+          return maxAbs;
+        };
+
+        // Pass 1: hit -14.0 LUFS (bounded to [-24 dB, +14 dB] to prevent noise pumping)
+        const initialGainDb = Math.max(-24, Math.min(14, targetLufs - rawLufs));
+        let maxAbs = gainPass(initialGainDb);
+        let finalLufs = measureIntegratedLufs(audioBuffer);
+
+        // Pass 2: small makeup trim if peak limiting pulled integrated loudness slightly below target
+        const deltaDb = targetLufs - finalLufs;
+        if (Math.abs(deltaDb) > 0.35 && finalLufs > -60) {
+          const trimDb = Math.max(-6, Math.min(4, deltaDb));
+          maxAbs = gainPass(trimDb);
+          finalLufs = measureIntegratedLufs(audioBuffer);
+        }
+
         const peakDb = maxAbs > 1e-6 ? 20 * Math.log10(maxAbs) : -100;
-        return { buffer: rendered, peakDb, failedAudioClips };
+        return { lufs: finalLufs, peakDb };
       }
 
       async function probeWebCodecsConfigs(width, height, fps, vBps, sampleRate = 48000) {
@@ -4678,7 +4871,7 @@
         let lastUiTs = 0;
         let elapsed = 0;
         let activeExportIdx = 0, activeExportClip = state.clips[0] || null;
-        let peakDb = -100;
+        let peakDb = -100, audioLufs = -100;
         let lastDrawnClipIdx = -1, lastDrawnSrcTs = -1;
         let tDecodeMs = 0, tRenderMs = 0, tEncodeMs = 0, tAudioMs = 0;
         let decTag = 'seq';
@@ -4833,8 +5026,9 @@
               $('progStatus').textContent = 'Finishing stereo audio mix…';
               const audioRes = await offlineAudioPromise;
               if (audioRes && audioRes.__err) throw audioRes.__err;
-              const { buffer: audioBuf, peakDb: offPeak, failedAudioClips = [] } = audioRes;
+              const { buffer: audioBuf, peakDb: offPeak, lufs: offLufs = -100, failedAudioClips = [] } = audioRes;
               peakDb = offPeak;
+              audioLufs = offLufs;
               if (failedAudioClips.length) {
                 toast(`Original audio skipped for ${failedAudioClips.length} clip(s): ${failedAudioClips.slice(0, 2).join(', ')}${failedAudioClips.length > 2 ? '…' : ''}`, 'warning');
               }
@@ -4927,7 +5121,7 @@
         const url = URL.createObjectURL(blob);
         const filename = `${safeBase}.mp4`;
         const codecShort = aEnc ? `${audioLabel} · Frame-exact` : 'Video only · Frame-exact';
-        const item = { id: uid(), filename, url, blob, size: `${(blob.size / 1048576).toFixed(2)} MB`, res: `${w}×${h}`, dur: fmt(td), ext: 'mp4', peakDb, audioTracks: aEnc ? 1 : 0, codecShort, timing: timingSummary, diagText: clipDiags.join(' | ') };
+        const item = { id: uid(), filename, url, blob, size: `${(blob.size / 1048576).toFixed(2)} MB`, res: `${w}×${h}`, dur: fmt(td), ext: 'mp4', peakDb, lufs: audioLufs, audioTracks: aEnc ? 1 : 0, codecShort, timing: timingSummary, diagText: clipDiags.join(' | ') };
         state.exports.unshift(item);
         for (let ei = 1; ei < state.exports.length; ei++) {
           if (state.exports[ei]) state.exports[ei].blob = null;
@@ -5046,7 +5240,8 @@
         const badge = $('outAudioBadge');
         if (item.peakDb >= -55 && item.audioTracks > 0) {
           badge.className = 'notice notice-teal';
-          badge.innerHTML = `<strong>Audio Verified</strong> · Stereo ${escapeHtml(item.codecShort)} · Peak ${item.peakDb.toFixed(1)} dB${item.timing ? `<div style="font-size:10.5px;opacity:0.85;margin-top:2px;">Exported in ${escapeHtml(item.timing)}</div>` : ''}`;
+          const lufsText = (typeof item.lufs === 'number' && item.lufs > -99) ? ` · ${item.lufs.toFixed(1)} LUFS` : '';
+          badge.innerHTML = `<strong>Audio Verified</strong> · Stereo ${escapeHtml(item.codecShort)}${lufsText} · Peak ${item.peakDb.toFixed(1)} dB${item.timing ? `<div style="font-size:10.5px;opacity:0.85;margin-top:2px;">Exported in ${escapeHtml(item.timing)}</div>` : ''}`;
         } else {
           badge.className = 'notice notice-amber';
           badge.innerHTML = `<strong>Warning: Near-silent signal detected</strong> (Peak ${item.peakDb > -99 ? item.peakDb.toFixed(1) + ' dB' : '-∞ dB'}). Check Music &amp; Clip volume or click Reload Pool.`;
@@ -6022,6 +6217,9 @@
         $('titleLine1').value = state.settings.titleLine1;
         $('titleLine2').value = state.settings.titleLine2;
         $('highlightWord').value = state.settings.highlightWord;
+        const hc = state.settings.highlightColor || '';
+        $('highlightColor').value = hc || getRankColor(1, null);
+        $('highlightColorVal').textContent = hc ? hc.toUpperCase() : 'Match #1';
         $('orderMode').value = state.settings.orderMode;
         $('revealMode').value = state.settings.revealMode;
         $('captionAnim').value = state.settings.captionAnim;
@@ -6042,6 +6240,7 @@
         $('sfxVolume').value = state.settings.sfxVolume; $('sfxVolVal').textContent = `${state.settings.sfxVolume}%`;
         $('popSfxToggle').checked = state.settings.popSfx;
         $('normalizeToggle').checked = state.settings.normalize;
+        $('youtubeLoudnessToggle').checked = state.settings.youtubeLoudness !== false;
         $('musicFadeIn').value = state.settings.musicFadeIn; $('fadeInVal').textContent = `${state.settings.musicFadeIn}s`;
         $('musicFadeOut').value = state.settings.musicFadeOut; $('fadeOutVal').textContent = `${state.settings.musicFadeOut}s`;
         $('resolutionSelect').value = state.settings.resolution;
@@ -6393,6 +6592,17 @@
         // Other Overlay Controls
         $('showTitleToggle').onchange = e => { state.settings.showTitle = e.target.checked; invalidateOverlay(); scheduleRender(); saveSettings(); };
         ['titleLine1','titleLine2','highlightWord'].forEach(id => $(id).oninput = e => { state.settings[id] = e.target.value; invalidateOverlay(); scheduleRender(); saveSettings(); });
+        $('highlightColor').oninput = e => {
+          state.settings.highlightColor = e.target.value;
+          $('highlightColorVal').textContent = e.target.value.toUpperCase();
+          invalidateOverlay(); scheduleRender(); saveSettings();
+        };
+        $('highlightColorResetBtn').onclick = () => {
+          state.settings.highlightColor = '';
+          $('highlightColor').value = getRankColor(1, null);
+          $('highlightColorVal').textContent = 'Match #1';
+          invalidateOverlay(); scheduleRender(); saveSettings();
+        };
         ['orderMode','revealMode','captionAnim','overlayFont','videoFit'].forEach(id => $(id).onchange = e => {
           state.settings[id] = e.target.value;
           invalidateOverlay();
@@ -6431,6 +6641,7 @@
         $('sfxVolume').oninput = e => { state.settings.sfxVolume = Number(e.target.value); $('sfxVolVal').textContent = `${e.target.value}%`; syncMixer(); saveSettings(); };
         $('popSfxToggle').onchange = e => { state.settings.popSfx = e.target.checked; syncMixer(); saveSettings(); };
         $('normalizeToggle').onchange = e => { state.settings.normalize = e.target.checked; syncMixer(); saveSettings(); };
+        $('youtubeLoudnessToggle').onchange = e => { state.settings.youtubeLoudness = e.target.checked; saveSettings(); };
         $('musicFadeIn').oninput = e => { state.settings.musicFadeIn = Number(e.target.value); $('fadeInVal').textContent = `${e.target.value}s`; saveSettings(); };
         $('musicFadeOut').oninput = e => { state.settings.musicFadeOut = Number(e.target.value); $('fadeOutVal').textContent = `${e.target.value}s`; saveSettings(); };
         const updateMobileExportWarn = () => {
